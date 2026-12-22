@@ -15,7 +15,7 @@ static ITCM_CODE void requestDataBuffer(fv_player_t* player)
             break;
         player->isRequesting = TRUE;
 
-        if (isDSiMode())
+        if (!player->dataBufferIsHeap)
         {
             // map wram block to arm7
             int slot = (player->dataBufferWriteIdx * 2) & 7;
@@ -42,7 +42,7 @@ static ITCM_CODE void fifoHandler(u32 value, void* arg)
     u32 cmd = value >> IPC_CMD_CMD_SHIFT;
     if (cmd == IPC_CMD_READ_FRAME)
     {
-        if (isDSiMode())
+        if (!player->dataBufferIsHeap)
         {
             // map wram block to arm9
             int slot = (player->dataBufferWriteIdx * 2) & 7;

@@ -21,6 +21,9 @@ MEMORY {
 	/* iwram  : ORIGIN = 0x037f8000, LENGTH = 96K */
 	iwram  : ORIGIN = 0x037fc000, LENGTH = (96K - 16K)
 
+	/* Upper ARM7 Main RAM (below 0x023FE000 loader/hook area and below the 4MB DS limit) */
+	ewram_bss : ORIGIN = 0x023c0000, LENGTH = 128K
+
 	twl_ewram : ORIGIN = 0x02e80000, LENGTH = 512K - 64K
 	twl_iwram : ORIGIN = 0x03000000, LENGTH = 256K
 }
@@ -195,6 +198,14 @@ SECTIONS
 		__bss_end__ = ABSOLUTE(.);
 		__end__ = ABSOLUTE(.);
 	} >iwram
+
+	.ewram_bss ALIGN(4) (NOLOAD) :
+	{
+		__ewram_bss_start__ = ABSOLUTE(.);
+		*(.ewram_bss .ewram_bss.*)
+		. = ALIGN(4);
+		__ewram_bss_end__ = ABSOLUTE(.);
+	} >ewram_bss :NONE
 
 	/* Stabs debugging sections.  */
 	.stab 0 : { *(.stab) }

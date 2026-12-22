@@ -98,7 +98,7 @@ static void ShowVideoMessage()
     sPlayerController->ShowMessage(displayName, line2);
 }
 
-static char sLoadCandidate[FV_MAX_PATH_LEN]; // buffer static de transit vers fv_initPlayer, voir commentaire ci-dessous
+static char sLoadCandidate[FV_MAX_PATH_LEN] ALIGN(32); // buffer static de transit vers fv_initPlayer, voir commentaire ci-dessous
 
 static bool loadAndStartVideo(const char* path)
 {

@@ -14,7 +14,27 @@
 #define FV_AUDIO_CH_LEFT 1
 #define FV_AUDIO_CH_RIGHT 3
 
+#define EWRAM_BSS __attribute__((section(".ewram_bss"), aligned(4)))
+
 static fv_player7_t sPlayer;
+
+// Cold buffers placed in ARM7 Main RAM (.ewram_bss, 0x023C0000..0x023DFFFF)
+// instead of the 80KB IWRAM or stack. Valid on all DS, DSi and 3DS consoles.
+// Explicitly zeroed in fv_init() because .ewram_bss is NOLOAD.
+static u8 sAudioQueueL[FV_AUDIO_QUEUE_FRAMES][FV_AUDIO_FRAME_SIZE] EWRAM_BSS;
+static u8 sAudioQueueR[FV_AUDIO_QUEUE_FRAMES][FV_AUDIO_FRAME_SIZE] EWRAM_BSS;
+static u16 sShuffleIndices[MAX_SHUFFLE_FILES] EWRAM_BSS;
+static char sCurDir[FV_MAX_PATH_LEN] EWRAM_BSS;
+static char sCurName[FV_MAX_PATH_LEN] EWRAM_BSS;
+static char sShuffleDir[FV_MAX_PATH_LEN] EWRAM_BSS;
+static char sShuffleExcludedName[FV_MAX_PATH_LEN] EWRAM_BSS;
+static char sAdjBest[FV_MAX_PATH_LEN] EWRAM_BSS;
+static char sAdjEdge[FV_MAX_PATH_LEN] EWRAM_BSS;
+// Non-reentrant directory scan scratch (safe because fv_main polls FIFO_USER_02).
+// Keeps ~330B off the ARM7 stack during f_opendir/f_readdir on DS/DSi/3DS.
+static DIR sDirBuf EWRAM_BSS;
+static FILINFO sInfoBuf EWRAM_BSS;
+
 extern volatile u32 gFrameCounter; // défini dans main.c, incrémenté à chaque VBlank
 
 static void handleFindFile(u32 value);
@@ -22,6 +42,17 @@ static void handleFindFile(u32 value);
 void fv_init(void)
 {
     memset(&sPlayer, 0, sizeof(sPlayer));
+    memset(sAudioQueueL, 0, sizeof(sAudioQueueL));
+    memset(sAudioQueueR, 0, sizeof(sAudioQueueR));
+    memset(sShuffleIndices, 0, sizeof(sShuffleIndices));
+    memset(sCurDir, 0, sizeof(sCurDir));
+    memset(sCurName, 0, sizeof(sCurName));
+    memset(sShuffleDir, 0, sizeof(sShuffleDir));
+    memset(sShuffleExcludedName, 0, sizeof(sShuffleExcludedName));
+    memset(sAdjBest, 0, sizeof(sAdjBest));
+    memset(sAdjEdge, 0, sizeof(sAdjEdge));
+    memset(&sDirBuf, 0, sizeof(sDirBuf));
+    memset(&sInfoBuf, 0, sizeof(sInfoBuf));
     // FIFO_USER_02 (next/prev/random/list_dir) n'est PAS enregistré via
     // fifoSetValue32Handler : comme FIFO_USER_01 plus bas, il est dépilé en
     // polling depuis fv_main(), pas depuis un callback appelé en contexte
@@ -43,9 +74,9 @@ static void audioFrameIrq(void)
 
 static void decodeAudioFrame(void)
 {
-    adpcm_decompress(sPlayer.audioQueueL[sPlayer.queueReadPtr], FV_AUDIO_FRAME_SIZE,
+    adpcm_decompress(sAudioQueueL[sPlayer.queueReadPtr], FV_AUDIO_FRAME_SIZE,
                      sPlayer.audioRingL[sPlayer.ringPos]);
-    adpcm_decompress(sPlayer.audioQueueR[sPlayer.queueReadPtr], FV_AUDIO_FRAME_SIZE,
+    adpcm_decompress(sAudioQueueR[sPlayer.queueReadPtr], FV_AUDIO_FRAME_SIZE,
                      sPlayer.audioRingR[sPlayer.ringPos]);
     if (++sPlayer.ringPos == FV_AUDIO_RING_FRAMES)
         sPlayer.ringPos = 0;
@@ -138,8 +169,8 @@ static void gotoKeyFrameDirect(const fv_keyframe_t *keyFrameData)
     sPlayer.queueFrameCount = 0;
     sPlayer.audioFramesNeeded = 0;
     sPlayer.audioFramesProvided = 0;
-    memset(&sPlayer.audioQueueL[0][0], 0, sizeof(sPlayer.audioQueueL));
-    memset(&sPlayer.audioQueueR[0][0], 0, sizeof(sPlayer.audioQueueR));
+    memset(&sAudioQueueL[0][0], 0, sizeof(sAudioQueueL));
+    memset(&sAudioQueueR[0][0], 0, sizeof(sAudioQueueR));
 }
 
 static void readKeyFrame(u32 index, fv_keyframe_t *out)
@@ -193,16 +224,16 @@ static void rememberCurPath(const char *path)
     const char *lastSlash = strrchr(path, '/');
     if (lastSlash) {
         int dirLen = lastSlash - path;
-        if (dirLen >= (int)sizeof(sPlayer.curDir))
-            dirLen = sizeof(sPlayer.curDir) - 1;
-        memcpy(sPlayer.curDir, path, dirLen);
-        sPlayer.curDir[dirLen] = 0;
-        strncpy(sPlayer.curName, lastSlash + 1, sizeof(sPlayer.curName) - 1);
-        sPlayer.curName[sizeof(sPlayer.curName) - 1] = 0;
+        if (dirLen >= (int)sizeof(sCurDir))
+            dirLen = sizeof(sCurDir) - 1;
+        memcpy(sCurDir, path, dirLen);
+        sCurDir[dirLen] = 0;
+        strncpy(sCurName, lastSlash + 1, sizeof(sCurName) - 1);
+        sCurName[sizeof(sCurName) - 1] = 0;
     } else {
-        sPlayer.curDir[0] = 0;
-        strncpy(sPlayer.curName, path, sizeof(sPlayer.curName) - 1);
-        sPlayer.curName[sizeof(sPlayer.curName) - 1] = 0;
+        sCurDir[0] = 0;
+        strncpy(sCurName, path, sizeof(sCurName) - 1);
+        sCurName[sizeof(sCurName) - 1] = 0;
     }
 }
 
@@ -218,45 +249,42 @@ static bool hasFvExtension(const char *name)
 // Sorting is done on the arm9 side (qsort), the arm7 only fills the buffer.
 static u32 listDirInto(fv_listdir_req_t* req)
 {
-    DIR dir;
-    FILINFO info;
-
     req->count = 0;
     req->total = 0;
 
-    if (f_opendir(&dir, req->path) != FR_OK)
+    if (f_opendir(&sDirBuf, req->path) != FR_OK)
         return 0;
 
-    while (f_readdir(&dir, &info) == FR_OK && info.fname[0] != 0)
+    while (f_readdir(&sDirBuf, &sInfoBuf) == FR_OK && sInfoBuf.fname[0] != 0)
     {
-        int isDir = (info.fattrib & AM_DIR) != 0;
-        if (info.fname[0] == '.')
+        int isDir = (sInfoBuf.fattrib & AM_DIR) != 0;
+        if (sInfoBuf.fname[0] == '.')
             continue;
-        if (!isDir && !hasFvExtension(info.fname))
+        if (!isDir && !hasFvExtension(sInfoBuf.fname))
             continue;
-        if (strlen(info.fname) >= FV_BROWSER_NAME_LEN)
+        if (strlen(sInfoBuf.fname) >= FV_BROWSER_NAME_LEN)
             continue;
 
         req->total++;
         if (req->count < req->maxEntries)
         {
-            strncpy(req->entries[req->count].name, info.fname, FV_BROWSER_NAME_LEN - 1);
+            strncpy(req->entries[req->count].name, sInfoBuf.fname, FV_BROWSER_NAME_LEN - 1);
             req->entries[req->count].name[FV_BROWSER_NAME_LEN - 1] = 0;
             req->entries[req->count].isDir = isDir ? 1 : 0;
             req->count++;
         }
     }
-    f_closedir(&dir);
+    f_closedir(&sDirBuf);
     return 1;
 }
 
 static void joinCurDirAndName(const char *name, char *outPath)
 {
-    if (sPlayer.curDir[0]) {
-        size_t dirLen = strlen(sPlayer.curDir);
+    if (sCurDir[0]) {
+        size_t dirLen = strlen(sCurDir);
         if (dirLen > FV_MAX_PATH_LEN - 2)
             dirLen = FV_MAX_PATH_LEN - 2;
-        memcpy(outPath, sPlayer.curDir, dirLen);
+        memcpy(outPath, sCurDir, dirLen);
         outPath[dirLen] = '/';
         size_t avail = FV_MAX_PATH_LEN - dirLen - 2;
         size_t nameLen = strlen(name);
@@ -272,48 +300,44 @@ static void joinCurDirAndName(const char *name, char *outPath)
 
 static bool findAdjacentFvFile(int direction, char *outPath)
 {
-    DIR dir;
-    FILINFO info;
-    static char best[FV_MAX_PATH_LEN];
-    static char edge[FV_MAX_PATH_LEN];
     bool haveBest = false;
     bool haveEdge = false;
-    const char *dirPath = sPlayer.curDir[0] ? sPlayer.curDir : ".";
-    if (f_opendir(&dir, dirPath) != FR_OK)
+    const char *dirPath = sCurDir[0] ? sCurDir : ".";
+    if (f_opendir(&sDirBuf, dirPath) != FR_OK)
         return false;
-    while (f_readdir(&dir, &info) == FR_OK && info.fname[0] != 0) {
-        if (info.fattrib & AM_DIR)
+    while (f_readdir(&sDirBuf, &sInfoBuf) == FR_OK && sInfoBuf.fname[0] != 0) {
+        if (sInfoBuf.fattrib & AM_DIR)
             continue;
-        if (!hasFvExtension(info.fname))
+        if (!hasFvExtension(sInfoBuf.fname))
             continue;
-        int cmpToCur = strcasecmp(info.fname, sPlayer.curName);
+        int cmpToCur = strcasecmp(sInfoBuf.fname, sCurName);
         if (direction > 0) {
-            if (cmpToCur > 0 && (!haveBest || strcasecmp(info.fname, best) < 0)) {
-                strncpy(best, info.fname, sizeof(best) - 1);
-                best[sizeof(best) - 1] = 0;
+            if (cmpToCur > 0 && (!haveBest || strcasecmp(sInfoBuf.fname, sAdjBest) < 0)) {
+                strncpy(sAdjBest, sInfoBuf.fname, sizeof(sAdjBest) - 1);
+                sAdjBest[sizeof(sAdjBest) - 1] = 0;
                 haveBest = true;
             }
-            if (!haveEdge || strcasecmp(info.fname, edge) < 0) {
-                strncpy(edge, info.fname, sizeof(edge) - 1);
-                edge[sizeof(edge) - 1] = 0;
+            if (!haveEdge || strcasecmp(sInfoBuf.fname, sAdjEdge) < 0) {
+                strncpy(sAdjEdge, sInfoBuf.fname, sizeof(sAdjEdge) - 1);
+                sAdjEdge[sizeof(sAdjEdge) - 1] = 0;
                 haveEdge = true;
             }
         } else {
-            if (cmpToCur < 0 && (!haveBest || strcasecmp(info.fname, best) > 0)) {
-                strncpy(best, info.fname, sizeof(best) - 1);
-                best[sizeof(best) - 1] = 0;
+            if (cmpToCur < 0 && (!haveBest || strcasecmp(sInfoBuf.fname, sAdjBest) > 0)) {
+                strncpy(sAdjBest, sInfoBuf.fname, sizeof(sAdjBest) - 1);
+                sAdjBest[sizeof(sAdjBest) - 1] = 0;
                 haveBest = true;
             }
-            if (!haveEdge || strcasecmp(info.fname, edge) > 0) {
-                strncpy(edge, info.fname, sizeof(edge) - 1);
-                edge[sizeof(edge) - 1] = 0;
+            if (!haveEdge || strcasecmp(sInfoBuf.fname, sAdjEdge) > 0) {
+                strncpy(sAdjEdge, sInfoBuf.fname, sizeof(sAdjEdge) - 1);
+                sAdjEdge[sizeof(sAdjEdge) - 1] = 0;
                 haveEdge = true;
             }
         }
     }
-    f_closedir(&dir);
-    const char *chosen = haveBest ? best : (haveEdge ? edge : NULL);
-    if (!chosen || strcasecmp(chosen, sPlayer.curName) == 0)
+    f_closedir(&sDirBuf);
+    const char *chosen = haveBest ? sAdjBest : (haveEdge ? sAdjEdge : NULL);
+    if (!chosen || strcasecmp(chosen, sCurName) == 0)
         return false;
     joinCurDirAndName(chosen, outPath);
     return true;
@@ -332,25 +356,23 @@ static u32 hash32(u32 x)
 // NOUVEAU : Construit le "bag" d'indices mélangés
 static void buildShuffleBag(void)
 {
-    DIR dir;
-    FILINFO info;
-    const char *dirPath = sPlayer.curDir[0] ? sPlayer.curDir : ".";
+    const char *dirPath = sCurDir[0] ? sCurDir : ".";
     
     // Passage 1 : compter les fichiers éligibles (hors vidéo en cours)
-    if (f_opendir(&dir, dirPath) != FR_OK) {
+    if (f_opendir(&sDirBuf, dirPath) != FR_OK) {
         sPlayer.shuffleRemaining = 0;
         return;
     }
     
     u32 count = 0;
-    while (f_readdir(&dir, &info) == FR_OK && info.fname[0] != 0) {
-        if (info.fattrib & AM_DIR) continue;
-        if (!hasFvExtension(info.fname)) continue;
+    while (f_readdir(&sDirBuf, &sInfoBuf) == FR_OK && sInfoBuf.fname[0] != 0) {
+        if (sInfoBuf.fattrib & AM_DIR) continue;
+        if (!hasFvExtension(sInfoBuf.fname)) continue;
         // EXCLUSION CRITIQUE : empêche la dernière vidéo lue d'être dans le nouveau bag
-        if (strcasecmp(info.fname, sPlayer.curName) == 0) continue;
+        if (strcasecmp(sInfoBuf.fname, sCurName) == 0) continue;
         count++;
     }
-    f_closedir(&dir);
+    f_closedir(&sDirBuf);
     
     if (count == 0) {
         sPlayer.shuffleCount = 0;
@@ -362,32 +384,32 @@ static void buildShuffleBag(void)
     
     // Passage 2 : initialiser les indices et mélanger (Fisher-Yates)
     for (u16 i = 0; i < sPlayer.shuffleCount; i++) {
-        sPlayer.shuffleIndices[i] = i;
+        sShuffleIndices[i] = i;
     }
     
     for (u16 i = sPlayer.shuffleCount - 1; i > 0; i--) {
         u32 seed = hash32(gFrameCounter + i + sPlayer.shuffleCount);
         u16 j = seed % (i + 1);
-        u16 temp = sPlayer.shuffleIndices[i];
-        sPlayer.shuffleIndices[i] = sPlayer.shuffleIndices[j];
-        sPlayer.shuffleIndices[j] = temp;
+        u16 temp = sShuffleIndices[i];
+        sShuffleIndices[i] = sShuffleIndices[j];
+        sShuffleIndices[j] = temp;
     }
     
     sPlayer.shuffleRemaining = sPlayer.shuffleCount;
-    strncpy(sPlayer.shuffleDir, sPlayer.curDir, FV_MAX_PATH_LEN - 1);
-    sPlayer.shuffleDir[FV_MAX_PATH_LEN - 1] = 0;
+    strncpy(sShuffleDir, sCurDir, FV_MAX_PATH_LEN - 1);
+    sShuffleDir[FV_MAX_PATH_LEN - 1] = 0;
     // Fige le nom exclu utilisé pour compter/indexer ci-dessus : curName va
     // changer à chaque tirage suivant, mais l'énumération du dossier doit
     // rester identique pendant toute la durée de vie de ce bag
-    strncpy(sPlayer.shuffleExcludedName, sPlayer.curName, FV_MAX_PATH_LEN - 1);
-    sPlayer.shuffleExcludedName[FV_MAX_PATH_LEN - 1] = 0;
+    strncpy(sShuffleExcludedName, sCurName, FV_MAX_PATH_LEN - 1);
+    sShuffleExcludedName[FV_MAX_PATH_LEN - 1] = 0;
 }
 
 // MODIFIÉ : Utilise le bag au lieu d'un tirage avec remise
 static bool findRandomFvFile(char *outPath)
 {
     // Reconstruire le bag si le dossier a changé ou s'il est épuisé
-    if (sPlayer.shuffleRemaining == 0 || strcmp(sPlayer.shuffleDir, sPlayer.curDir) != 0) {
+    if (sPlayer.shuffleRemaining == 0 || strcmp(sShuffleDir, sCurDir) != 0) {
         buildShuffleBag();
     }
     
@@ -396,31 +418,29 @@ static bool findRandomFvFile(char *outPath)
     }
     
     // Piocher l'indice cible dans le bag mélangé (de la fin vers le début)
-    u16 targetIdx = sPlayer.shuffleIndices[sPlayer.shuffleRemaining - 1];
+    u16 targetIdx = sShuffleIndices[sPlayer.shuffleRemaining - 1];
     sPlayer.shuffleRemaining--;
     
     // Passage 3 : retrouver le fichier correspondant à l'indice cible
-    DIR dir;
-    FILINFO info;
-    const char *dirPath = sPlayer.curDir[0] ? sPlayer.curDir : ".";
+    const char *dirPath = sCurDir[0] ? sCurDir : ".";
     
-    if (f_opendir(&dir, dirPath) != FR_OK) return false;
+    if (f_opendir(&sDirBuf, dirPath) != FR_OK) return false;
     
     bool found = false;
     u16 currentIdx = 0;
-    while (f_readdir(&dir, &info) == FR_OK && info.fname[0] != 0) {
-        if (info.fattrib & AM_DIR) continue;
-        if (!hasFvExtension(info.fname)) continue;
-        if (strcasecmp(info.fname, sPlayer.shuffleExcludedName) == 0) continue;
+    while (f_readdir(&sDirBuf, &sInfoBuf) == FR_OK && sInfoBuf.fname[0] != 0) {
+        if (sInfoBuf.fattrib & AM_DIR) continue;
+        if (!hasFvExtension(sInfoBuf.fname)) continue;
+        if (strcasecmp(sInfoBuf.fname, sShuffleExcludedName) == 0) continue;
         
         if (currentIdx == targetIdx) {
-            joinCurDirAndName(info.fname, outPath);
+            joinCurDirAndName(sInfoBuf.fname, outPath);
             found = true;
             break;
         }
         currentIdx++;
     }
-    f_closedir(&dir);
+    f_closedir(&sDirBuf);
     
     return found;
 }
@@ -480,9 +500,9 @@ static void handleFifo(u32 value)
                     f_lseek(&sPlayer.file, f_tell(&sPlayer.file) + (u32)(audioFrames - i) * 2 * FV_AUDIO_FRAME_SIZE);
                     break;
                 }
-                if (f_read(&sPlayer.file, sPlayer.audioQueueL[sPlayer.queueWritePtr], FV_AUDIO_FRAME_SIZE, &br) != FR_OK ||
+                if (f_read(&sPlayer.file, sAudioQueueL[sPlayer.queueWritePtr], FV_AUDIO_FRAME_SIZE, &br) != FR_OK ||
                     br != FV_AUDIO_FRAME_SIZE ||
-                    f_read(&sPlayer.file, sPlayer.audioQueueR[sPlayer.queueWritePtr], FV_AUDIO_FRAME_SIZE, &br) != FR_OK ||
+                    f_read(&sPlayer.file, sAudioQueueR[sPlayer.queueWritePtr], FV_AUDIO_FRAME_SIZE, &br) != FR_OK ||
                     br != FV_AUDIO_FRAME_SIZE) {
                     break;
                 }
@@ -560,8 +580,8 @@ static void handleFifo(u32 value)
                 sPlayer.queueFrameCount = 0;
                 sPlayer.audioFramesNeeded = 0;
                 sPlayer.audioFramesProvided = 0;
-                memset(&sPlayer.audioQueueL[0][0], 0, sizeof(sPlayer.audioQueueL));
-                memset(&sPlayer.audioQueueR[0][0], 0, sizeof(sPlayer.audioQueueR));
+                memset(&sAudioQueueL[0][0], 0, sizeof(sAudioQueueL));
+                memset(&sAudioQueueR[0][0], 0, sizeof(sAudioQueueR));
             }
             break;
         }
