@@ -523,6 +523,8 @@ void fv_gotoKeyFrame(fv_player_t* player, u32 keyFrame)
     fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_GOTO_KEYFRAME, keyFrame));
     while (!player->seekComplete)
         ;
+    while (DMA3_CR & DMA_BUSY)
+        ;
     while (REG_DISPCAPCNT & DCAP_ENABLE)
         ;
     player->lastKeyFrame = keyFrame;

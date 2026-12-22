@@ -170,11 +170,16 @@ static void gotoKeyFrameDirect(const fv_keyframe_t *keyFrameData)
     memset(&sAudioQueueR[0][0], 0, sizeof(sAudioQueueR));
 }
 
-static void readKeyFrame(u32 index, fv_keyframe_t *out)
+static bool readKeyFrame(u32 index, fv_keyframe_t *out)
 {
     UINT br;
-    f_lseek(&sPlayer.file, sizeof(fv_header_t) + sizeof(fv_keyframe_t) * index);
-    f_read(&sPlayer.file, out, sizeof(fv_keyframe_t), &br);
+    if (f_lseek(&sPlayer.file, sizeof(fv_header_t) + sizeof(fv_keyframe_t) * index) != FR_OK)
+        return false;
+    if (f_read(&sPlayer.file, out, sizeof(fv_keyframe_t), &br) != FR_OK || br != sizeof(fv_keyframe_t))
+        return false;
+    if (out->offset < sizeof(fv_header_t) || out->offset >= f_size(&sPlayer.file))
+        return false;
+    return true;
 }
 
 static u32 gotoKeyFrame(u32 keyFrame)
@@ -184,7 +189,8 @@ static u32 gotoKeyFrame(u32 keyFrame)
         return 0;
     if (keyFrame >= sPlayer.nrKeyFrames)
         keyFrame = sPlayer.nrKeyFrames - 1;
-    readKeyFrame(keyFrame, &keyFrameData);
+    if (!readKeyFrame(keyFrame, &keyFrameData))
+        return 0;
     gotoKeyFrameDirect(&keyFrameData);
     return keyFrameData.frame;
 }
@@ -201,7 +207,8 @@ static u32 gotoNearestKeyFrame(u32 frame, u32 *resultFrame)
     fv_keyframe_t kf;
     while (lo < hi) {
         u32 mid = lo + (hi - lo) / 2;
-        readKeyFrame(mid, &kf);
+        if (!readKeyFrame(mid, &kf))
+            break;
         if (kf.frame <= frame) {
             best = mid;
             lo = mid + 1;
@@ -209,7 +216,10 @@ static u32 gotoNearestKeyFrame(u32 frame, u32 *resultFrame)
             hi = mid;
         }
     }
-    readKeyFrame(best, &kf);
+    if (!readKeyFrame(best, &kf)) {
+        if (resultFrame) *resultFrame = 0;
+        return 0;
+    }
     gotoKeyFrameDirect(&kf);
     if (resultFrame)
         *resultFrame = kf.frame;
@@ -484,6 +494,10 @@ static void handleFifo(u32 value)
                 break;
             }
             u32 videoLen = len & 0x1FFFF;
+            if (videoLen > FV_MAX_VIDEO_FRAME_SIZE) {
+                fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_READ_FRAME, 0));
+                break;
+            }
             if (videoLen > 0) {
                 if (f_read(&sPlayer.file, (void *)(value & IPC_CMD_ARG_MASK), videoLen, &br) != FR_OK || br != videoLen) {
                     fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_READ_FRAME, 0));

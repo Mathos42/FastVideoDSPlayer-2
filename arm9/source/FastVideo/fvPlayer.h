@@ -7,7 +7,7 @@
 //2 - decoding full I frames or dcts of P frames
 //3 - finishing P frames
 
-#define FV_PLAYER_DATA_BUFFER_SIZE      (64 * 1024)
+#define FV_PLAYER_DATA_BUFFER_SIZE      FV_MAX_VIDEO_FRAME_SIZE
 #define FV_PLAYER_DATA_BUFFER_COUNT     6
 
 typedef struct
