@@ -26,8 +26,8 @@ jobs:
           make
       - name: Print memory usage
         run: |
-          arm-none-eabi-size arm7/FastVideoDS.elf arm9/FastVideoDS.elf
-          arm-none-eabi-nm -n arm7/FastVideoDS.elf | grep -E "__(arm7_start|arm7_end|bss_start|bss_end|sp_usr|iwram_top|ewram_bss_start|ewram_bss_end)__" || true
+          "$DEVKITARM/bin/arm-none-eabi-size" arm7/FastVideoDS.elf arm9/FastVideoDS.elf
+          "$DEVKITARM/bin/arm-none-eabi-nm" -n arm7/FastVideoDS.elf | grep -E "__(arm7_start|arm7_end|bss_start|bss_end|sp_usr|iwram_top|ewram_bss_start|ewram_bss_end)__" || true
       - name: Publish build to GH Actions
         uses: actions/upload-artifact@v7
         with:
