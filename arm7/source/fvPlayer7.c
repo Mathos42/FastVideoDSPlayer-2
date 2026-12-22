@@ -262,14 +262,14 @@ static u32 listDirInto(fv_listdir_req_t* req)
             continue;
         if (!isDir && !hasFvExtension(sInfoBuf.fname))
             continue;
-        if (strlen(sInfoBuf.fname) >= FV_BROWSER_NAME_LEN)
+        size_t nameLen = strlen(sInfoBuf.fname);
+        if (nameLen >= FV_BROWSER_NAME_LEN)
             continue;
 
         req->total++;
         if (req->count < req->maxEntries)
         {
-            strncpy(req->entries[req->count].name, sInfoBuf.fname, FV_BROWSER_NAME_LEN - 1);
-            req->entries[req->count].name[FV_BROWSER_NAME_LEN - 1] = 0;
+            memcpy(req->entries[req->count].name, sInfoBuf.fname, nameLen + 1);
             req->entries[req->count].isDir = isDir ? 1 : 0;
             req->count++;
         }

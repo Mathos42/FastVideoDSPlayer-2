@@ -199,8 +199,9 @@ SECTIONS
 		__end__ = ABSOLUTE(.);
 	} >iwram
 
-	.ewram_bss ALIGN(4) (NOLOAD) :
+	.ewram_bss ORIGIN(ewram_bss) (NOLOAD) :
 	{
+		. = ALIGN(4);
 		__ewram_bss_start__ = ABSOLUTE(.);
 		*(.ewram_bss .ewram_bss.*)
 		. = ALIGN(4);
