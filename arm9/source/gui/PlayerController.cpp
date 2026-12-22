@@ -74,6 +74,8 @@ void PlayerController::Initialize()
 
     _dimWaitFrames = DIM_WAIT_SEC * _player->fvHeader->fpsNum / _player->fvHeader->fpsDen;
     _dimFadeFrames = DIM_FADE_SEC * _player->fvHeader->fpsNum / _player->fvHeader->fpsDen;
+    if (_dimFadeFrames == 0)
+        _dimFadeFrames = 1;
     _invDimFadeFrames = 0x800000 / _dimFadeFrames;
 
     u32 totalSeconds = ((u64)_player->fvHeader->nrFrames * _player->fvHeader->fpsDen) / _player->fvHeader->fpsNum;
@@ -162,6 +164,7 @@ void PlayerController::UpdateTouch()
         {
             _seekLastFrame = frame;
             fv_gotoNearestKeyFrame(_player, frame);
+            _seekKeyFrame = _player->lastKeyFrame;
             fv_startPlayer(_player);
             _playing = true;
         }
@@ -254,29 +257,72 @@ void PlayerController::UpdateKeys()
     }
     else if (_inputProvider.Triggered(KEY_LEFT))
     {
-        _seekKeyFrame = fv_gotoPreviousKeyFrame(_player);
-        fv_startPlayer(_player);
-        _playing = true;
+        if (_player->fvHeader->nrKeyFrames > 0)
+        {
+            u32 maxKf = _player->fvHeader->nrKeyFrames - 1;
+            u32 cur = (_player->lastKeyFrame < 0) ? 0 : (u32)_player->lastKeyFrame;
+            if (cur > maxKf)
+                cur = maxKf;
+            u32 target = (cur > 0) ? (cur - 1) : 0;
+            _seekKeyFrame = (int)target;
+            fv_gotoKeyFrame(_player, target);
+            fv_startPlayer(_player);
+            _playing = true;
+        }
     }
     else if (_inputRepeater.Triggered(KEY_LEFT))
     {
-        if (_seekKeyFrame > 0)
-            _seekKeyFrame--;
-        fv_gotoKeyFrame(_player, _seekKeyFrame);
-        fv_startPlayer(_player);
-        _playing = true;
+        if (_player->fvHeader->nrKeyFrames > 0)
+        {
+            u32 maxKf = _player->fvHeader->nrKeyFrames - 1;
+            u32 cur = (_player->lastKeyFrame < 0) ? 0 : (u32)_player->lastKeyFrame;
+            if (cur > maxKf)
+                cur = maxKf;
+            if (cur > 0)
+            {
+                u32 target = cur - 1;
+                _seekKeyFrame = (int)target;
+                fv_gotoKeyFrame(_player, target);
+                fv_startPlayer(_player);
+                _playing = true;
+            }
+        }
     }
     else if (_inputProvider.Triggered(KEY_RIGHT))
     {
-        _seekKeyFrame = fv_gotoNextKeyFrame(_player);
-        fv_startPlayer(_player);
-        _playing = true;
+        if (_player->fvHeader->nrKeyFrames > 0)
+        {
+            u32 maxKf = _player->fvHeader->nrKeyFrames - 1;
+            u32 cur = (_player->lastKeyFrame < 0) ? 0 : (u32)_player->lastKeyFrame;
+            if (cur > maxKf)
+                cur = maxKf;
+            if (cur < maxKf)
+            {
+                u32 target = cur + 1;
+                _seekKeyFrame = (int)target;
+                fv_gotoKeyFrame(_player, target);
+                fv_startPlayer(_player);
+                _playing = true;
+            }
+        }
     }
     else if (_inputRepeater.Triggered(KEY_RIGHT))
     {
-        fv_gotoKeyFrame(_player, ++_seekKeyFrame);
-        fv_startPlayer(_player);
-        _playing = true;
+        if (_player->fvHeader->nrKeyFrames > 0)
+        {
+            u32 maxKf = _player->fvHeader->nrKeyFrames - 1;
+            u32 cur = (_player->lastKeyFrame < 0) ? 0 : (u32)_player->lastKeyFrame;
+            if (cur > maxKf)
+                cur = maxKf;
+            if (cur < maxKf)
+            {
+                u32 target = cur + 1;
+                _seekKeyFrame = (int)target;
+                fv_gotoKeyFrame(_player, target);
+                fv_startPlayer(_player);
+                _playing = true;
+            }
+        }
     }
 }
 

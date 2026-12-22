@@ -1,5 +1,6 @@
 #include <nds.h>
 #include <stdio.h>
+#include <string.h>
 #include "../../common/ipc.h"
 #include "../../common/twlwram.h"
 #include "fvMcData.h"
@@ -14,7 +15,7 @@ static ITCM_CODE void requestDataBuffer(fv_player_t* player)
             break;
         player->isRequesting = TRUE;
 
-        if (isDSiMode())
+        if (!player->dataBufferIsHeap)
         {
             // map wram block to arm7
             int slot = (player->dataBufferWriteIdx * 2) & 7;
@@ -41,7 +42,7 @@ static ITCM_CODE void fifoHandler(u32 value, void* arg)
     u32 cmd = value >> IPC_CMD_CMD_SHIFT;
     if (cmd == IPC_CMD_READ_FRAME)
     {
-        if (isDSiMode())
+        if (!player->dataBufferIsHeap)
         {
             // map wram block to arm9
             int slot = (player->dataBufferWriteIdx * 2) & 7;
@@ -226,6 +227,8 @@ bool fv_initPlayer(fv_player_t* player, const char* filePath, bool useWram)
     vramSetBankC(VRAM_C_LCD);
 
     // open file
+    // flush path out of ARM9 data cache before ARM7 reads it directly from RAM
+    DC_FlushRange(filePath, strlen(filePath) + 1);
     fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_OPEN_FILE, filePath));
     fifoWaitValue32(FIFO_USER_01);
     if ((fifoGetValue32(FIFO_USER_01) & IPC_CMD_ARG_MASK) == 0)
@@ -244,7 +247,10 @@ bool fv_initPlayer(fv_player_t* player, const char* filePath, bool useWram)
     // PlayerView) divides by these fields (nrFrames -> total time, fps ->
     // dim timers): a signature can be valid while the rest of the header
     // is garbage (e.g. SD card pulled mid-write)
-    if (player->fvHeader->nrFrames == 0 || player->fvHeader->fpsNum == 0 || player->fvHeader->fpsDen == 0)
+    if (player->fvHeader->nrFrames == 0 || player->fvHeader->nrKeyFrames == 0 ||
+        player->fvHeader->fpsNum == 0 || player->fvHeader->fpsDen == 0 ||
+        player->fvHeader->height == 0 || player->fvHeader->height > 192 ||
+        (player->fvHeader->height & 7) != 0)
         return false;
 
     int height = player->fvHeader->height;
@@ -319,10 +325,11 @@ ITCM_CODE void fv_startPlayer(fv_player_t* player)
     player->validDataBufferCount = 0;
     player->dataBufferReadIdx = 0;
     player->dataBufferWriteIdx = 0;
+    player->videoEnded = false;
     player->isPlaying = true;
     // start by loading the first blocks of data
     requestDataBuffer(player);
-    while (player->validDataBufferCount < 3)
+    while (player->validDataBufferCount < 3 && !player->videoEnded)
         ;
     swiWaitForVBlank();
     sVBlankCount = 0;
@@ -424,9 +431,11 @@ ITCM_CODE void fv_updatePlayer(fv_player_t* player)
         sVBlankCount > player->vblankPerFrame)
     {
         player->lateCount++;
+#ifdef FV_DEBUG_LATE
         int irq = enterCriticalSection();
         iprintf("late %d, %d, %d\n", player->lateCount, player->stage2IsPFrame, REG_VCOUNT);
         leaveCriticalSection(irq);
+#endif
         swiWaitForVBlank();
     }
     else
@@ -501,6 +510,8 @@ void fv_resumePlayer(fv_player_t* player)
 
 void fv_gotoKeyFrame(fv_player_t* player, u32 keyFrame)
 {
+    if (player->fvHeader->nrKeyFrames == 0)
+        return;
     if (keyFrame >= player->fvHeader->nrKeyFrames)
         keyFrame = player->fvHeader->nrKeyFrames - 1;
 
@@ -511,6 +522,8 @@ void fv_gotoKeyFrame(fv_player_t* player, u32 keyFrame)
     stopAudio();
     fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_GOTO_KEYFRAME, keyFrame));
     while (!player->seekComplete)
+        ;
+    while (DMA3_CR & DMA_BUSY)
         ;
     while (REG_DISPCAPCNT & DCAP_ENABLE)
         ;

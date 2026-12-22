@@ -10,8 +10,6 @@
 
 volatile bool exitflag = false;
 
-static u16 sVBlankTime;
-static u16 sLastVBlankTime;
 static int sSleepCounter = 0;
 
 // free-running frame counter, used purely as a pseudo-random seed for
@@ -76,11 +74,6 @@ void VblankHandler(void)
     inputGetAndSendNew();
     if (0 == (REG_KEYINPUT & (KEY_SELECT | KEY_START | KEY_L | KEY_R)))
         exitflag = true;
-    int time = sVBlankTime - sLastVBlankTime;
-    if (time < 0)
-        time += 65536;
-    // isnd_printf("%d\n", time);
-    sLastVBlankTime = sVBlankTime;
     // if(sTimingStarted)
     // {
     // 	sVblankCount++;

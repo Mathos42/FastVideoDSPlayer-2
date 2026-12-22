@@ -19,7 +19,11 @@
 #define FV_MAX_PATH_LEN 256
 
 // one directory entry returned by IPC_CMD_LIST_DIR
-#define FV_BROWSER_NAME_LEN 64
+// 128 bytes fits long UTF-8 filenames (including French accents) while
+// keeping the ARM9 directory buffers compact. Entries whose UTF-8 name does
+// not fit are skipped by the ARM7 instead of being silently truncated into
+// unopenable paths.
+#define FV_BROWSER_NAME_LEN 128
 
 typedef struct
 {

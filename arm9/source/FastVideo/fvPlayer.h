@@ -7,7 +7,7 @@
 //2 - decoding full I frames or dcts of P frames
 //3 - finishing P frames
 
-#define FV_PLAYER_DATA_BUFFER_SIZE      (64 * 1024)
+#define FV_PLAYER_DATA_BUFFER_SIZE      FV_MAX_VIDEO_FRAME_SIZE
 #define FV_PLAYER_DATA_BUFFER_COUNT     6
 
 typedef struct
@@ -60,6 +60,8 @@ void fv_gotoNearestKeyFrame(fv_player_t* player, u32 frame);
 
 static inline u32 fv_gotoNextKeyFrame(fv_player_t* player)
 {
+    if (player->fvHeader->nrKeyFrames == 0)
+        return 0;
     int frame = player->lastKeyFrame + 1;
     if ((u32)frame >= player->fvHeader->nrKeyFrames)
         frame = player->fvHeader->nrKeyFrames - 1;

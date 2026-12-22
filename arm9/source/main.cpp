@@ -98,7 +98,7 @@ static void ShowVideoMessage()
     sPlayerController->ShowMessage(displayName, line2);
 }
 
-static char sLoadCandidate[FV_MAX_PATH_LEN]; // buffer static de transit vers fv_initPlayer, voir commentaire ci-dessous
+static char sLoadCandidate[FV_MAX_PATH_LEN] ALIGN(32); // buffer static de transit vers fv_initPlayer, voir commentaire ci-dessous
 
 static bool loadAndStartVideo(const char* path)
 {
@@ -124,6 +124,7 @@ static bool loadAndStartVideo(const char* path)
     // mode ALL où switchToRandomVideoAll() peut retenter plusieurs fois).
     strncpy(sLoadCandidate, path, sizeof(sLoadCandidate) - 1);
     sLoadCandidate[sizeof(sLoadCandidate) - 1] = 0;
+    DC_FlushRange(sLoadCandidate, sizeof(sLoadCandidate));
 
     if (!fv_initPlayer(&sPlayer, sLoadCandidate, sCanUseWram))
     {
@@ -143,6 +144,7 @@ static bool loadAndStartVideo(const char* path)
 
 static void switchToAdjacentVideo(bool next)
 {
+    DC_InvalidateRange(sAdjacentPath, sizeof(sAdjacentPath));
     fifoSendValue32(FIFO_USER_02, IPC_CMD_PACK(next ? IPC_CMD_FIND_NEXT_FILE : IPC_CMD_FIND_PREV_FILE,
                                                (u32)sAdjacentPath));
     fifoWaitValue32(FIFO_USER_02);
@@ -155,6 +157,7 @@ static void switchToAdjacentVideo(bool next)
 
 static void switchToRandomVideo()
 {
+    DC_InvalidateRange(sAdjacentPath, sizeof(sAdjacentPath));
     fifoSendValue32(FIFO_USER_02, IPC_CMD_PACK(IPC_CMD_FIND_RANDOM_FILE, (u32)sAdjacentPath));
     fifoWaitValue32(FIFO_USER_02);
     u32 found = fifoGetValue32(FIFO_USER_02) & IPC_CMD_ARG_MASK;
@@ -221,7 +224,6 @@ static int BuildVideoIndex()
     sIndexCount = 0;
     sIndexBufUsed = 0;
     int failedDirs = 0;
-    int truncatedDirs = 0;
 
     int queueHead = 0;
     int queueTail = 0;
@@ -262,7 +264,6 @@ static int BuildVideoIndex()
         DC_InvalidateRange(sListEntries, sizeof(sListEntries));
 
         if (!ok) { failedDirs++; continue; }
-        if (sListReq.total > sListReq.count) truncatedDirs++;
 
         for (u32 i = 0; i < sListReq.count; i++) {
             const char* dName = sListEntries[i].name;
@@ -390,6 +391,27 @@ static void switchToRandomVideoAll()
             strncpy(selected, candidate, FV_MAX_PATH_LEN - 1);
             selected[FV_MAX_PATH_LEN - 1] = '\0';
             loadSuccess = loadAndStartVideo(selected);
+        }
+
+        // Si toute la bibliothèque tient dans l'historique (<= HISTORY_SIZE),
+        // la première passe finit par tout rejeter : on purge l'historique
+        // et on retente en excluant uniquement la vidéo courante.
+        if (!loadSuccess && sIndexCount > 1) {
+            sHistoryCount = 0;
+            sHistoryIdx = 0;
+            attemptsLeft = sIndexCount;
+            while (attemptsLeft-- > 0 && !loadSuccess) {
+                if (sShuffleBagRemaining == 0)
+                    RebuildShuffleBag();
+                u32 idx = sShuffleBag[--sShuffleBagRemaining];
+                const char* candidate = sIndexBuf + sIndexOffset[idx];
+                if (strcasecmp(candidate, sCurPath) == 0) continue;
+
+                char selected[FV_MAX_PATH_LEN];
+                strncpy(selected, candidate, FV_MAX_PATH_LEN - 1);
+                selected[FV_MAX_PATH_LEN - 1] = '\0';
+                loadSuccess = loadAndStartVideo(selected);
+            }
         }
     }
 
@@ -551,6 +573,11 @@ static bool RunPlayerLoop(bool canReturnToBrowser)
     }
 
     DestroyCurrentPlayer();
+    // Si la boucle s'est arrêtée sans appui sur B (ex: échec de chargement
+    // lors du passage vidéo suivante/précédente/boucle), revenir au navigateur
+    // en mode autonome au lieu de quitter l'application.
+    if (!shouldExit && canReturnToBrowser)
+        backToBrowser = true;
     return !backToBrowser;
 }
 

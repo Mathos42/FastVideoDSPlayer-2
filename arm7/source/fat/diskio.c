@@ -43,11 +43,12 @@ void sdmmc_sd_startup();
 {
 	if (pdrv == DEV_FAT)
 	{
-		_DLDI_startup_ptr();
-		return 0;
+		return _DLDI_startup_ptr() ? 0 : STA_NOINIT;
 	}
 	else if (isDSiMode() && pdrv == DEV_SD)
 	{
+		// sdmmc_sd_startup() is declared void here; keep returning 0 to avoid
+		// misinterpreting an unspecified return register on DSi/3DS.
 		sdmmc_sd_startup();
 		return 0;
 	}
@@ -70,13 +71,11 @@ void sdmmc_sd_startup();
 {
 	if (pdrv == DEV_FAT)
 	{
-		_DLDI_readSectors_ptr(sector, count, buff);
-		return RES_OK;
+		return _DLDI_readSectors_ptr(sector, count, buff) ? RES_OK : RES_ERROR;
 	}
 	else if (isDSiMode() && pdrv == DEV_SD)
 	{
-		sdmmc_sdcard_readsectors(sector, count, buff);
-		return RES_OK;
+		return sdmmc_sdcard_readsectors(sector, count, buff) == 0 ? RES_OK : RES_ERROR;
 	}
 
 	return RES_PARERR;
