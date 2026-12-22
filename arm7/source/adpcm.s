@@ -32,6 +32,8 @@ adpcm_decompress:
     ldr r8,= 0x7FFF
     ldrsh r3, [r0], #2 //last
     ldrh r4, [r0], #2 //index
+    cmp r4, #88
+        movgt r4, #88
 1:
     ldr r5, [r0], #4
     .set offs, 0

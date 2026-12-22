@@ -1,5 +1,6 @@
 #include <nds.h>
 #include <stdio.h>
+#include <string.h>
 #include "../../common/ipc.h"
 #include "../../common/twlwram.h"
 #include "fvMcData.h"
@@ -226,6 +227,8 @@ bool fv_initPlayer(fv_player_t* player, const char* filePath, bool useWram)
     vramSetBankC(VRAM_C_LCD);
 
     // open file
+    // flush path out of ARM9 data cache before ARM7 reads it directly from RAM
+    DC_FlushRange(filePath, strlen(filePath) + 1);
     fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_OPEN_FILE, filePath));
     fifoWaitValue32(FIFO_USER_01);
     if ((fifoGetValue32(FIFO_USER_01) & IPC_CMD_ARG_MASK) == 0)
@@ -244,7 +247,10 @@ bool fv_initPlayer(fv_player_t* player, const char* filePath, bool useWram)
     // PlayerView) divides by these fields (nrFrames -> total time, fps ->
     // dim timers): a signature can be valid while the rest of the header
     // is garbage (e.g. SD card pulled mid-write)
-    if (player->fvHeader->nrFrames == 0 || player->fvHeader->fpsNum == 0 || player->fvHeader->fpsDen == 0)
+    if (player->fvHeader->nrFrames == 0 || player->fvHeader->nrKeyFrames == 0 ||
+        player->fvHeader->fpsNum == 0 || player->fvHeader->fpsDen == 0 ||
+        player->fvHeader->height == 0 || player->fvHeader->height > 192 ||
+        (player->fvHeader->height & 7) != 0)
         return false;
 
     int height = player->fvHeader->height;
@@ -319,10 +325,11 @@ ITCM_CODE void fv_startPlayer(fv_player_t* player)
     player->validDataBufferCount = 0;
     player->dataBufferReadIdx = 0;
     player->dataBufferWriteIdx = 0;
+    player->videoEnded = false;
     player->isPlaying = true;
     // start by loading the first blocks of data
     requestDataBuffer(player);
-    while (player->validDataBufferCount < 3)
+    while (player->validDataBufferCount < 3 && !player->videoEnded)
         ;
     swiWaitForVBlank();
     sVBlankCount = 0;
@@ -501,6 +508,8 @@ void fv_resumePlayer(fv_player_t* player)
 
 void fv_gotoKeyFrame(fv_player_t* player, u32 keyFrame)
 {
+    if (player->fvHeader->nrKeyFrames == 0)
+        return;
     if (keyFrame >= player->fvHeader->nrKeyFrames)
         keyFrame = player->fvHeader->nrKeyFrames - 1;
 

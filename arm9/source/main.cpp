@@ -124,6 +124,7 @@ static bool loadAndStartVideo(const char* path)
     // mode ALL où switchToRandomVideoAll() peut retenter plusieurs fois).
     strncpy(sLoadCandidate, path, sizeof(sLoadCandidate) - 1);
     sLoadCandidate[sizeof(sLoadCandidate) - 1] = 0;
+    DC_FlushRange(sLoadCandidate, sizeof(sLoadCandidate));
 
     if (!fv_initPlayer(&sPlayer, sLoadCandidate, sCanUseWram))
     {
@@ -143,6 +144,7 @@ static bool loadAndStartVideo(const char* path)
 
 static void switchToAdjacentVideo(bool next)
 {
+    DC_InvalidateRange(sAdjacentPath, sizeof(sAdjacentPath));
     fifoSendValue32(FIFO_USER_02, IPC_CMD_PACK(next ? IPC_CMD_FIND_NEXT_FILE : IPC_CMD_FIND_PREV_FILE,
                                                (u32)sAdjacentPath));
     fifoWaitValue32(FIFO_USER_02);
@@ -155,6 +157,7 @@ static void switchToAdjacentVideo(bool next)
 
 static void switchToRandomVideo()
 {
+    DC_InvalidateRange(sAdjacentPath, sizeof(sAdjacentPath));
     fifoSendValue32(FIFO_USER_02, IPC_CMD_PACK(IPC_CMD_FIND_RANDOM_FILE, (u32)sAdjacentPath));
     fifoWaitValue32(FIFO_USER_02);
     u32 found = fifoGetValue32(FIFO_USER_02) & IPC_CMD_ARG_MASK;
@@ -390,6 +393,27 @@ static void switchToRandomVideoAll()
             strncpy(selected, candidate, FV_MAX_PATH_LEN - 1);
             selected[FV_MAX_PATH_LEN - 1] = '\0';
             loadSuccess = loadAndStartVideo(selected);
+        }
+
+        // Si toute la bibliothèque tient dans l'historique (<= HISTORY_SIZE),
+        // la première passe finit par tout rejeter : on purge l'historique
+        // et on retente en excluant uniquement la vidéo courante.
+        if (!loadSuccess && sIndexCount > 1) {
+            sHistoryCount = 0;
+            sHistoryIdx = 0;
+            attemptsLeft = sIndexCount;
+            while (attemptsLeft-- > 0 && !loadSuccess) {
+                if (sShuffleBagRemaining == 0)
+                    RebuildShuffleBag();
+                u32 idx = sShuffleBag[--sShuffleBagRemaining];
+                const char* candidate = sIndexBuf + sIndexOffset[idx];
+                if (strcasecmp(candidate, sCurPath) == 0) continue;
+
+                char selected[FV_MAX_PATH_LEN];
+                strncpy(selected, candidate, FV_MAX_PATH_LEN - 1);
+                selected[FV_MAX_PATH_LEN - 1] = '\0';
+                loadSuccess = loadAndStartVideo(selected);
+            }
         }
     }
 

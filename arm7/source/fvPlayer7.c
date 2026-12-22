@@ -152,6 +152,8 @@ static void readKeyFrame(u32 index, fv_keyframe_t *out)
 static u32 gotoKeyFrame(u32 keyFrame)
 {
     fv_keyframe_t keyFrameData;
+    if (sPlayer.nrKeyFrames == 0)
+        return 0;
     if (keyFrame >= sPlayer.nrKeyFrames)
         keyFrame = sPlayer.nrKeyFrames - 1;
     readKeyFrame(keyFrame, &keyFrameData);
@@ -231,6 +233,8 @@ static u32 listDirInto(fv_listdir_req_t* req)
         if (info.fname[0] == '.')
             continue;
         if (!isDir && !hasFvExtension(info.fname))
+            continue;
+        if (strlen(info.fname) >= FV_BROWSER_NAME_LEN)
             continue;
 
         req->total++;
@@ -462,12 +466,26 @@ static void handleFifo(u32 value)
                 fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_READ_FRAME, 0));
                 break;
             }
-            f_read(&sPlayer.file, (void *)(value & IPC_CMD_ARG_MASK), len & 0x1FFFF, &br);
-            fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_READ_FRAME, len & 0x1FFFF));
+            u32 videoLen = len & 0x1FFFF;
+            if (videoLen > 0) {
+                if (f_read(&sPlayer.file, (void *)(value & IPC_CMD_ARG_MASK), videoLen, &br) != FR_OK || br != videoLen) {
+                    fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_READ_FRAME, 0));
+                    break;
+                }
+            }
+            fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_READ_FRAME, videoLen));
             u32 audioFrames = len >> 17;
-            for (int i = 0; i < audioFrames; i++) {
-                f_read(&sPlayer.file, sPlayer.audioQueueL[sPlayer.queueWritePtr], FV_AUDIO_FRAME_SIZE, &br);
-                f_read(&sPlayer.file, sPlayer.audioQueueR[sPlayer.queueWritePtr], FV_AUDIO_FRAME_SIZE, &br);
+            for (u32 i = 0; i < audioFrames; i++) {
+                if (sPlayer.queueFrameCount >= FV_AUDIO_QUEUE_FRAMES) {
+                    f_lseek(&sPlayer.file, f_tell(&sPlayer.file) + (u32)(audioFrames - i) * 2 * FV_AUDIO_FRAME_SIZE);
+                    break;
+                }
+                if (f_read(&sPlayer.file, sPlayer.audioQueueL[sPlayer.queueWritePtr], FV_AUDIO_FRAME_SIZE, &br) != FR_OK ||
+                    br != FV_AUDIO_FRAME_SIZE ||
+                    f_read(&sPlayer.file, sPlayer.audioQueueR[sPlayer.queueWritePtr], FV_AUDIO_FRAME_SIZE, &br) != FR_OK ||
+                    br != FV_AUDIO_FRAME_SIZE) {
+                    break;
+                }
                 if (++sPlayer.queueWritePtr == FV_AUDIO_QUEUE_FRAMES)
                     sPlayer.queueWritePtr = 0;
                 sPlayer.queueFrameCount++;
@@ -488,16 +506,26 @@ static void handleFifo(u32 value)
         }
         case IPC_CMD_READ_HEADER: {
             fv_header_t *header = (fv_header_t *)(value & IPC_CMD_ARG_MASK);
-            f_read(&sPlayer.file, header, sizeof(fv_header_t), &br);
+            if (f_read(&sPlayer.file, header, sizeof(fv_header_t), &br) != FR_OK ||
+                br != sizeof(fv_header_t) ||
+                header->signature != FV_SIGNATURE ||
+                header->fpsNum == 0 || header->fpsDen == 0 ||
+                header->nrFrames == 0 || header->nrKeyFrames == 0 ||
+                header->height == 0 || header->height > 192 || (header->height & 7) != 0) {
+                sPlayer.nrKeyFrames = 0;
+                fpsa_stop(&sPlayer.fpsa);
+                fifoSendValue32(FIFO_USER_01, IPC_CMD_PACK(IPC_CMD_READ_HEADER, 0));
+                break;
+            }
             sPlayer.nrKeyFrames = header->nrKeyFrames;
             gotoKeyFrame(0);
             u32 num = header->fpsNum;
             u32 den = header->fpsDen;
             int vblankCount = 1;
-            while (num * (vblankCount + 1) / den < 62)
+            while (vblankCount < 62 && (u64)num * (u64)(vblankCount + 1) < (u64)den * 62)
                 vblankCount++;
             fpsa_stop(&sPlayer.fpsa);
-            if (num * vblankCount / den < 62) {
+            if ((u64)num * (u64)vblankCount < (u64)den * 62) {
                 fpsa_init(&sPlayer.fpsa);
                 fpsa_setTargetFpsFraction(&sPlayer.fpsa, num * vblankCount, den);
                 sPlayer.fpsa.targetCycles = (double)sPlayer.fpsa.targetCycles * getAudioTimerValue(FV_AUDIO_RATE) * FV_AUDIO_RATE / 16756991.0;
