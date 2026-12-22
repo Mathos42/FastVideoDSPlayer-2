@@ -276,7 +276,9 @@ void PlayerController::UpdateKeys()
     }
     else if (_inputRepeater.Triggered(KEY_RIGHT))
     {
-        fv_gotoKeyFrame(_player, ++_seekKeyFrame);
+        if (_player->fvHeader->nrKeyFrames > 0 && (u32)(_seekKeyFrame + 1) < _player->fvHeader->nrKeyFrames)
+            _seekKeyFrame++;
+        fv_gotoKeyFrame(_player, _seekKeyFrame);
         fv_startPlayer(_player);
         _playing = true;
     }

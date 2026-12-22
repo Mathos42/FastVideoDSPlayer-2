@@ -431,9 +431,11 @@ ITCM_CODE void fv_updatePlayer(fv_player_t* player)
         sVBlankCount > player->vblankPerFrame)
     {
         player->lateCount++;
+#ifdef FV_DEBUG_LATE
         int irq = enterCriticalSection();
         iprintf("late %d, %d, %d\n", player->lateCount, player->stage2IsPFrame, REG_VCOUNT);
         leaveCriticalSection(irq);
+#endif
         swiWaitForVBlank();
     }
     else

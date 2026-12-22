@@ -83,7 +83,6 @@ static void decodeAudioFrame(void)
     if (++sPlayer.queueReadPtr == FV_AUDIO_QUEUE_FRAMES)
         sPlayer.queueReadPtr = 0;
     sPlayer.queueFrameCount--;
-    sPlayer.audioFramesNeeded--;
     sPlayer.audioFramesProvided++;
 }
 
@@ -92,7 +91,6 @@ static void startAudio(void)
     if (sPlayer.audioStarted)
         return;
     sPlayer.ringPos = 0;
-    sPlayer.audioFramesNeeded = 0;
     sPlayer.audioFramesProvided = 0;
     for (int i = 0; i < FV_AUDIO_START_OFFSET; i++) {
         if (sPlayer.queueFrameCount == 0)
@@ -167,7 +165,6 @@ static void gotoKeyFrameDirect(const fv_keyframe_t *keyFrameData)
     sPlayer.queueReadPtr = 0;
     sPlayer.queueWritePtr = 0;
     sPlayer.queueFrameCount = 0;
-    sPlayer.audioFramesNeeded = 0;
     sPlayer.audioFramesProvided = 0;
     memset(&sAudioQueueL[0][0], 0, sizeof(sAudioQueueL));
     memset(&sAudioQueueR[0][0], 0, sizeof(sAudioQueueR));
@@ -578,7 +575,6 @@ static void handleFifo(u32 value)
                 sPlayer.queueReadPtr = 0;
                 sPlayer.queueWritePtr = 0;
                 sPlayer.queueFrameCount = 0;
-                sPlayer.audioFramesNeeded = 0;
                 sPlayer.audioFramesProvided = 0;
                 memset(&sAudioQueueL[0][0], 0, sizeof(sAudioQueueL));
                 memset(&sAudioQueueR[0][0], 0, sizeof(sAudioQueueR));

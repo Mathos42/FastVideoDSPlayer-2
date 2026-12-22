@@ -19,7 +19,6 @@ typedef struct
     int queueReadPtr;
     int queueWritePtr;
     int queueFrameCount;
-    int audioFramesNeeded;
     int audioFramesProvided;
     int ringPos;
 

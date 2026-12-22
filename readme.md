@@ -25,7 +25,7 @@ Utilisez [FastVideoDS Encoder](https://www.hiraven.com/FastVideoDS/FastVideoDSEn
 - Commandes vidéo : vidéo suivante, précédente, enchainement des vidéos  
 - Fonction boucle sur une vidéo
 - Lecture aléatoire du répertoire en cours
-- Lecture aléatoire dans tous les dossiers de la carte SD
+- Lecture aléatoire dans tous les dossiers de la carte SD (DSi/3DS uniquement ; les DS Fat/Lite restent limitées au dossier en cours)
 - Mise à jour de la librairie FatFS en R0.16
 - Fichier nds rendu autonome, mais continu de fonctionner avec TWiLight Menu++ également
 - Affichage des dossiers, choix de la vidéo à regarder (en mode autonome)
@@ -84,7 +84,7 @@ Use [FastVideoDS Encoder](https://www.hiraven.com/FastVideoDS/FastVideoDSEncoder
 - Video controls: next video, previous video, play videos in sequence
 - Video loop function
 - Shuffle playback within the current folder
-- Random playback from all folders on the SD card
+- Random playback from all folders on the SD card (DSi/3DS only; DS Fat/Lite is limited to the current folder)
 - FatFS library updated to R0.16
 - The nds file is now standalone, but continues to work with TWiLight Menu++ as well
 - Folder display and selection of the video to watch (in standalone mode)

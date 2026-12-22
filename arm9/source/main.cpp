@@ -224,7 +224,6 @@ static int BuildVideoIndex()
     sIndexCount = 0;
     sIndexBufUsed = 0;
     int failedDirs = 0;
-    int truncatedDirs = 0;
 
     int queueHead = 0;
     int queueTail = 0;
@@ -265,7 +264,6 @@ static int BuildVideoIndex()
         DC_InvalidateRange(sListEntries, sizeof(sListEntries));
 
         if (!ok) { failedDirs++; continue; }
-        if (sListReq.total > sListReq.count) truncatedDirs++;
 
         for (u32 i = 0; i < sListReq.count; i++) {
             const char* dName = sListEntries[i].name;
@@ -575,6 +573,11 @@ static bool RunPlayerLoop(bool canReturnToBrowser)
     }
 
     DestroyCurrentPlayer();
+    // Si la boucle s'est arrêtée sans appui sur B (ex: échec de chargement
+    // lors du passage vidéo suivante/précédente/boucle), revenir au navigateur
+    // en mode autonome au lieu de quitter l'application.
+    if (!shouldExit && canReturnToBrowser)
+        backToBrowser = true;
     return !backToBrowser;
 }
 

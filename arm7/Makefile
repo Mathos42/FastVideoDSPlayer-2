@@ -27,7 +27,7 @@ ARCH	:=	-mthumb-interwork -mcpu=arm7tdmi -mtune=arm7tdmi
 CFLAGS	:=	-g -Wall -O2 -fomit-frame-pointer -ffast-math -ffunction-sections -fdata-sections $(ARCH)
 
 CFLAGS	+=	$(INCLUDE) -DARM7
-CXXFLAGS	:=	$(CFLAGS) -fno-rtti -fno-exceptions -fno-rtti
+CXXFLAGS	:=	$(CFLAGS) -fno-rtti -fno-exceptions
 # be lenient on missing prototypes: some devkitARM/GCC updates turned
 # -Wimplicit-function-declaration from a warning into a hard error, which
 # breaks this (older) codebase even where the functions are in fact fine.
